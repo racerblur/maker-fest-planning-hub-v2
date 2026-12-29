@@ -1,4 +1,4 @@
-export type Field = {id:string;label:string;type:string;required?:boolean;options?:string[];min?:number};
+export type Field = {id:string;label:string;type:string;required?:boolean;full?:boolean;options?:string[];min?:number};
 export const applicationFields: Record<string,Field[]> = {
   "maker": [
     {
