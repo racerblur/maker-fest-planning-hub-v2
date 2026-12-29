@@ -2,7 +2,7 @@ import { createMiddleware } from 'hono/factory';
 import { createRemoteJWKSet, jwtVerify } from 'jose';
 
 export type Env = {
-  Bindings: { DB: D1Database; ACCESS_TEAM_DOMAIN?: string; ACCESS_AUD?: string };
+  Bindings: { DB: D1Database; ACCESS_TEAM_DOMAIN?: string; ACCESS_AUD?: string; TURNSTILE_SECRET?: string; TURNSTILE_SITE_KEY?: string };
   Variables: { email: string; role: 'admin' | 'editor' };
 };
 
@@ -49,3 +49,4 @@ export const protectAdmin = createMiddleware<Env>(async (c, next) => {
   c.set('role', role);
   await next();
 });
+

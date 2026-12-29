@@ -1,5 +1,6 @@
 import { Hono } from 'hono';
 import { admin } from './admin';
+import { recruitment } from './recruitment';
 import { choiceLabel } from './model';
 import type { Env } from './security';
 import { E, badge, layout, renderContent, section } from './views';
@@ -40,9 +41,11 @@ for (const path of ['/programming', '/schedule']) {
   });
 }
 
+app.route('/api/applications', recruitment);
 app.route('/admin', admin);
 app.onError((error,c) => {
   console.error('Maker Fest request failed', error.name);
   return c.text('The request could not be completed.', 500);
 });
 export default app;
+
