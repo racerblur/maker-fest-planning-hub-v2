@@ -8,7 +8,7 @@ import app from '../dist/maker_fest_planning_hub_v2_staging/index.js';
 test('CMS publishing, roles, CRUD, archive, audit and public data boundaries', async () => {
   const sql = new DatabaseSync(':memory:');
   sql.exec('PRAGMA foreign_keys=ON');
-  for (const migration of ['0001_initial.sql', '0002_cms.sql']) {
+  for (const migration of ['0001_initial.sql', '0002_cms.sql', '0003_recruitment.sql']) {
     sql.exec(readFileSync(new URL('../migrations/' + migration, import.meta.url), 'utf8'));
   }
   assert.equal(sql.prepare('SELECT count(*) AS count FROM committees').get().count, 8);
@@ -25,12 +25,13 @@ test('CMS publishing, roles, CRUD, archive, audit and public data boundaries', a
   const domain = 'https://test.cloudflareaccess.com';
   const host = 'https://maker.test';
   const audience = 'cms-test';
-  const env = { DB: { prepare }, ACCESS_TEAM_DOMAIN: domain, ACCESS_AUD: audience };
+  const env = { DB: { prepare }, ACCESS_TEAM_DOMAIN: domain, ACCESS_AUD: audience, TURNSTILE_SECRET:'test-secret', TURNSTILE_SITE_KEY:'test-key' };
   const { privateKey, publicKey } = await generateKeyPair('RS256');
   const key = await exportJWK(publicKey);
   key.kid = 'test-key';
   const originalFetch = globalThis.fetch;
-  globalThis.fetch = async (request) => {
+  globalThis.fetch = async (request, options) => {
+    if(String(request)==='https://challenges.cloudflare.com/turnstile/v0/siteverify') return Response.json({success:options.body.get('response')==='valid',hostname:'racerblur.github.io',action:'recruitment'});
     assert.equal(String(request), domain + '/cdn-cgi/access/certs');
     return Response.json({ keys: [key] });
   };
@@ -62,6 +63,24 @@ test('CMS publishing, roles, CRUD, archive, audit and public data boundaries', a
     assert.match(privatePage.headers.get('Cache-Control'), /no-store/);
     assert.equal((await post('/admin/tasks/new', {}, admin, 'https://unrelated.test')).status, 403);
 
+    const origin = 'https://racerblur.github.io';
+    const id = crypto.randomUUID();
+    const data = {name:'Synthetic <script> application',email:'example@example.com',ageGroup:'18 or older',volunteerRoles:['Welcome desk and check-in'],availability:['Event setup'],consent:true};
+    const submit=(overrides={},sender=origin)=>app.request(host+'/api/applications',{method:'POST',headers:{Origin:sender,'Content-Type':'application/json'},body:JSON.stringify({id,type:'volunteer',data,token:'valid',...overrides})},env);
+    assert.equal((await submit({},'https://other.test')).status,403);
+    assert.equal((await submit({token:'invalid'})).status,403);
+    assert.equal((await submit({data:{...data,consent:false}})).status,400);
+    assert.equal((await submit()).status,201);
+    assert.equal((await submit()).status,201);
+    assert.equal(sql.prepare('SELECT count(*) AS count FROM recruitment_applications').get().count,1);
+    assert.equal((await submit({data:{...data,name:'Changed'}})).status,409);
+    assert.equal((await get('/admin/applications')).status,401);
+    assert.equal((await get('/admin/applications',other)).status,403);
+    assert.match(await (await get('/admin/applications/'+id,editor)).text(),/&lt;script&gt;/);
+    assert.equal((await post('/admin/applications/'+id,{status:'In review',owner:'Organizer',notes:'Test',revision:'1'},editor)).status,303);
+    assert.equal((await post('/admin/applications/'+id,{status:'New',owner:'',notes:'',revision:'1'},editor)).status,409);
+    assert.equal(sql.prepare('SELECT count(*) AS count FROM audit_log WHERE record_id=?').get(id).count,1);
+    assert.doesNotMatch(await (await get('/')).text(),/Synthetic/);
     const draft = { title: '<script>draft</script>', description: 'Draft summary', body: 'Draft body', display_order: '50' };
     const preview = await post('/admin/content/new', { ...draft, operation: 'preview' }, editor);
     assert.match(await preview.text(), /&lt;script&gt;draft&lt;\/script&gt;/);
@@ -121,3 +140,4 @@ test('CMS publishing, roles, CRUD, archive, audit and public data boundaries', a
     sql.close();
   }
 });
+

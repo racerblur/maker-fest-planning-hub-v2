@@ -1,4 +1,6 @@
 import { Hono } from 'hono';
+import { applicationFields } from './application-fields';
+import { statuses } from './recruitment';
 import type { Context } from 'hono';
 import { areas, choiceLabel, type Area } from './model';
 import { protectAdmin, type Env } from './security';
@@ -13,7 +15,7 @@ function page(c: Context<Env>, title: string, body: string, wrap = true) {
   const navigation = Object.entries(areas).filter(([, area]) => !area.admin || c.get('role') === 'admin')
     .map(([key, area]) => link('/admin/' + key, area.title)).join(' ');
   const audit = c.get('role') === 'admin' ? link('/admin/audit', 'Audit log') : '';
-  return c.html(layout(title, `<nav class="admin-nav" aria-label="Management">${navigation} ${audit}</nav>`
+  return c.html(layout(title, `<nav class="admin-nav" aria-label="Management">${navigation} ${link('/admin/applications', 'Applications')} ${audit}</nav>`
     + (wrap ? section(title, body) : body), true));
 }
 
@@ -73,6 +75,39 @@ admin.get('/audit', async c => {
   return page(c, 'Audit log', `<div class="wide"><table><caption>Most recent 100 changes (UTC)</caption>
     <thead><tr><th>Time</th><th>Actor</th><th>Action</th><th>Record type</th><th>Record ID</th></tr></thead>
     <tbody>${results.map(row => `<tr>${Object.values(row).map(value => `<td>${E(value)}</td>`).join('')}</tr>`).join('')}</tbody></table></div>`);
+});
+
+type Application = {id:string;type:string;data:string;status:string;owner:string;notes:string;revision:number;created_at:string};
+const applicationTypes = ['maker','volunteer','sponsor','leadership'];
+const applicationData = (r: Application) => JSON.parse(r.data) as Record<string,string|string[]|boolean>;
+admin.get('/applications', async c => {
+  const filter = c.req.query('type') || '';
+  const status = c.req.query('status') || '';
+  const clauses: string[] = [], values: string[] = [];
+  if (applicationTypes.includes(filter)) { clauses.push('type=?'); values.push(filter); }
+  if (statuses.includes(status)) { clauses.push('status=?'); values.push(status); }
+  const offset = Math.min(100000,Math.max(0,parseInt(c.req.query('offset') || '0',10)||0));
+  const query = 'SELECT * FROM recruitment_applications '+(clauses.length?'WHERE '+clauses.join(' AND '):'')+' ORDER BY created_at DESC,id LIMIT 51 OFFSET ?';
+  const {results} = await c.env.DB.prepare(query).bind(...values,offset).all<Application>();
+  const options = (items:string[],selected:string) => '<option value="">All</option>'+items.map(x=>'<option '+(x===selected?'selected':'')+'>'+E(x)+'</option>').join('');
+  const rows=results.slice(0,50).map(r=>{const data=applicationData(r);return '<tr><td>'+E(r.created_at)+'</td><td>'+E(r.type)+'</td><td><a href="/admin/applications/'+E(r.id)+'">'+E(data.title||data.organization||data.name)+'</a></td><td>'+E(data.name)+'</td><td>'+E(r.status)+'</td><td>'+E(r.owner||'Unassigned')+'</td></tr>';}).join('');
+  const next = new URLSearchParams({type:filter,status,offset:String(offset+50)});
+  const previous = new URLSearchParams({type:filter,status,offset:String(Math.max(0,offset-50))});
+  return page(c,'Recruitment applications','<form method="get"><label>Application type<select name="type">'+options(applicationTypes,filter)+'</select></label><label>Status<select name="status">'+options(statuses,status)+'</select></label><button>Filter</button></form><div class="wide"><table><caption>Private recruitment inbox</caption><thead><tr><th>Received (UTC)</th><th>Type</th><th>Application</th><th>Contact</th><th>Status</th><th>Reviewer</th></tr></thead><tbody>'+rows+'</tbody></table></div>'+(rows?'':'<p>No matching applications.</p>')+(offset?'<a href="?'+E(previous.toString())+'">Previous page</a> ':'')+(results.length>50?'<a href="?'+E(next.toString())+'">Next page</a>':''));
+});
+admin.get('/applications/:id', async c=>{
+  const r=await c.env.DB.prepare('SELECT * FROM recruitment_applications WHERE id=?').bind(c.req.param('id')).first<Application>();
+  if(!r) return c.notFound();
+  const data=applicationData(r);
+  const details=applicationFields[r.type].map(f=>'<dt>'+E(f.label)+'</dt><dd class="prose">'+E(Array.isArray(data[f.id])?(data[f.id] as string[]).join(', '):data[f.id])+'</dd>').join('');
+  return page(c,'Review application','<p><a href="/admin/applications">Back to inbox</a></p><p>'+E(r.type)+' · '+E(r.id)+' · '+E(r.created_at)+'</p><dl>'+details+'<dt>Consent</dt><dd>Confirmed</dd></dl><form method="post"><input type="hidden" name="revision" value="'+r.revision+'"><label>Status<select name="status">'+statuses.map(s=>'<option '+(r.status===s?'selected':'')+'>'+E(s)+'</option>').join('')+'</select></label><label>Assigned reviewer<input name="owner" maxlength="160" value="'+E(r.owner)+'"></label><label>Private notes<textarea name="notes" maxlength="2000">'+E(r.notes)+'</textarea></label><button>Save review</button></form>');
+});
+admin.post('/applications/:id', async c=>{
+  const p=await c.req.parseBody(), id=c.req.param('id');
+  if(typeof p.status!=='string'||!statuses.includes(p.status)||typeof p.owner!=='string'||p.owner.length>160||typeof p.notes!=='string'||p.notes.length>2000||typeof p.revision!=='string'||!/^\d+$/.test(p.revision)) return c.text('Invalid review',400);
+  const result=await c.env.DB.prepare('UPDATE recruitment_applications SET status=?,owner=?,notes=?,updated_by=?,revision=revision+1,updated_at=CURRENT_TIMESTAMP WHERE id=? AND revision=?').bind(p.status,p.owner.trim(),p.notes,c.get('email'),id,Number(p.revision)).run();
+  if(result.meta.changes!==1) return c.text('The record changed. Reload before saving.',409);
+  return c.redirect('/admin/applications/'+encodeURIComponent(id),303);
 });
 
 admin.get('/:area', async c => {
@@ -263,3 +298,4 @@ admin.post('/:area/:id', async c => {
   }
   return c.redirect(base + '?saved=1',303);
 });
+
