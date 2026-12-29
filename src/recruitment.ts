@@ -45,9 +45,15 @@ recruitment.use('*', async (c,next) => {
   await next();
 });
 recruitment.options('/',c=>c.body(null,204));
-recruitment.get('/',c=>c.env.TURNSTILE_SECRET && c.env.TURNSTILE_SITE_KEY ? c.json({siteKey:c.env.TURNSTILE_SITE_KEY}) : c.json({error:'Applications are not yet open.'},503));
+recruitment.get('/',async c=>{
+  if (!c.env.TURNSTILE_SECRET || !c.env.TURNSTILE_SITE_KEY) return c.json({error:'Applications are not yet open.'},503);
+  try {
+    await c.env.DB.prepare('SELECT 1 FROM recruitment_applications LIMIT 1').first();
+    return c.json({siteKey:c.env.TURNSTILE_SITE_KEY});
+  } catch { return c.json({error:'Applications are not yet open.'},503); }
+});
 recruitment.post('/', async c => {
-  if (!c.env.TURNSTILE_SECRET) return c.json({error:'Applications are not yet open.'},503);
+  if (!c.env.TURNSTILE_SECRET || !c.env.TURNSTILE_SITE_KEY) return c.json({error:'Applications are not yet open.'},503);
   if (c.req.header('content-type')?.split(';')[0] !== 'application/json') return c.json({error:'Unsupported format'},415);
   const reader = c.req.raw.body?.getReader();
   if (!reader) return c.json({error:'Missing request'},400);
@@ -66,7 +72,7 @@ recruitment.post('/', async c => {
   const data=validateApplication(payload.type,payload.data);
   if(!data || typeof payload.id !== 'string' || !uuid.test(payload.id) || typeof payload.token !== 'string' || !payload.token || payload.token.length>2048) return c.json({error:'Please review your application and verification.'},400);
   try {
-    const verification=await fetch('https://challenges.cloudflare.com/turnstile/v0/siteverify',{method:'POST',body:new URLSearchParams({secret:c.env.TURNSTILE_SECRET,response:payload.token})});
+    const verification=await fetch('https://challenges.cloudflare.com/turnstile/v0/siteverify',{method:'POST',body:new URLSearchParams({secret:c.env.TURNSTILE_SECRET,response:payload.token}),signal:AbortSignal.timeout(10000)});
     const outcome=await verification.json<{success:boolean;hostname?:string;action?:string}>();
     if(!verification.ok || !outcome.success || outcome.hostname!=='racerblur.github.io' || outcome.action!=='recruitment') return c.json({error:'Verification expired or failed. Please try again.'},403);
     const json=JSON.stringify(data);

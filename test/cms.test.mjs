@@ -74,6 +74,21 @@ test('CMS publishing, roles, CRUD, archive, audit and public data boundaries', a
     assert.equal((await submit()).status,201);
     assert.equal(sql.prepare('SELECT count(*) AS count FROM recruitment_applications').get().count,1);
     assert.equal((await submit({data:{...data,name:'Changed'}})).status,409);
+    const requiredByType = {
+      maker:{title:'Synthetic maker',format:['Hands-on workshop'],concept:'Synthetic',publicDescription:'Synthetic',experience:'Synthetic',duration:'30 minutes',staff:'2',bringing:'1',sales:'No',fees:'No'},
+      sponsor:{orgType:'Business',contribution:['In-kind services']},
+      leadership:{experience:'Synthetic',committees:['Programming & education'],position:'Committee chair',goals:'Synthetic',availability:'1–2 hours a week'},
+    };
+    for (const [type, fields] of Object.entries(requiredByType)) {
+      const recordId=crypto.randomUUID();
+      assert.equal((await submit({id:recordId,type,data:{name:'Synthetic '+type,email:'example@example.com',consent:true,...fields}})).status,201,type);
+      assert.match(await (await get('/admin/applications/'+recordId,editor)).text(),new RegExp('Synthetic '+type));
+    }
+    assert.equal(sql.prepare('SELECT count(*) AS count FROM recruitment_applications').get().count,4);
+    const config=await app.request(host+'/api/applications',{headers:{Origin:origin}},env);
+    assert.equal(config.status,200);
+    assert.deepEqual(await config.json(),{siteKey:'test-key'});
+    assert.equal((await app.request(host+'/api/applications',{headers:{Origin:origin}},{...env,TURNSTILE_SECRET:undefined})).status,503);
     assert.equal((await get('/admin/applications')).status,401);
     assert.equal((await get('/admin/applications',other)).status,403);
     assert.match(await (await get('/admin/applications/'+id,editor)).text(),/&lt;script&gt;/);

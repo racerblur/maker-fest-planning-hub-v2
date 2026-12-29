@@ -5,6 +5,7 @@
   "compatibility_date": "2026-11-23",
 
   "vars": {
+    "TURNSTILE_SITE_KEY": "0x4AAAAAAHHte3k5t1S0795L",
   "ACCESS_TEAM_DOMAIN": "https://damp-field-eda7.cloudflareaccess.com",
   "ACCESS_AUD": "0e333ee7dadb14a20a56d99a4221eb95f801897974a6008c018643e23edcc2fe"
   },
@@ -18,3 +19,4 @@
     }
   ]
 }
+
